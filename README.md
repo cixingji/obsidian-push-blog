@@ -7,7 +7,7 @@ Review, commit, and push selected Markdown changes from desktop Obsidian. Config
 ## 安装
 
 1. 安装桌面版 Obsidian 和 Git，确认桌面端能在 `PATH` 中找到 `git`。在终端用自己的 Git 凭据确认可以读取和推送博客分支。插件沿用 Git 的提交身份和登录状态。
-2. 从 [GitHub Releases](https://github.com/cixingji/obsidian-git-blog-publisher/releases) 下载 `git-blog-publisher.zip`。解压后将 `git-blog-publisher` 文件夹放入笔记库的 `.obsidian/plugins/`。目录内应直接有 `manifest.json`、`main.js`、`styles.css`。
+2. 从 [GitHub Releases](https://github.com/cixingji/obsidian-push-blog/releases) 下载 `git-blog-publisher.zip`。解压后将 `git-blog-publisher` 文件夹放入笔记库的 `.obsidian/plugins/`。目录内应直接有 `manifest.json`、`main.js`、`styles.css`。
 3. 在 Obsidian 的第三方插件中启用 **Git Blog Publisher**。打开它的设置页，填写下方信息并点「保存配置」。
 
 ## 配置
