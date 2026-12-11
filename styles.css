@@ -1,0 +1,11 @@
+.git-blog-publisher-files {
+  max-height: 12rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.git-blog-publisher-rule {
+  margin-block-end: 1rem;
+  padding-inline-start: 1rem;
+  border-inline-start: 2px solid var(--background-modifier-border);
+}

@@ -1,0 +1,9 @@
+{
+  "id": "git-blog-publisher",
+  "name": "Git Blog Publisher",
+  "version": "1.0.0",
+  "minAppVersion": "1.7.2",
+  "description": "Review and publish Markdown changes to a configured Git repository.",
+  "author": "cixingji",
+  "isDesktopOnly": true
+}
