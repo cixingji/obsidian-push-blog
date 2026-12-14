@@ -1,6 +1,6 @@
 {
   "name": "obsidian-git-blog-publisher",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "scripts": {
     "build": "esbuild src/main.js --bundle --external:obsidian --platform=node --format=cjs --target=node18 --outfile=dist/main.js",

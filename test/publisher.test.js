@@ -42,6 +42,49 @@ async function fixture(context) {
 const posts = { scope: 'posts', name: 'Posts', path: 'posts', directory: true };
 const photos = { scope: 'photos', name: 'Photos', path: 'pages/photos.md', directory: false };
 
+test('sync reviews vault files before copying and rejects edits from another publisher', async (context) => {
+  const { base, repo, git, write, settings } = await fixture(context);
+  const rule = { ...posts, source: '博客内容/posts' };
+  const sync = await Publisher.open(base, { ...settings, mode: 'sync' });
+  const source = path.join(base, rule.source);
+  fs.mkdirSync(source, { recursive: true });
+  fs.writeFileSync(path.join(source, 'existing.md'), '# Existing\r\n');
+  assert.deepEqual(await sync.snapshot(rule), []);
+  fs.writeFileSync(path.join(source, 'existing.md'), '# Edited\n');
+  fs.writeFileSync(path.join(source, '新文章.md'), 'New\n');
+  const files = await sync.snapshot(rule);
+  assert.equal(files.length, 2);
+  assert.equal(fs.existsSync(path.join(repo, 'posts/新文章.md')), false);
+  const { head } = await sync.check();
+  const commit = await sync.commit({ head, rule, files }, 'Sync');
+  await sync.push(commit);
+  assert.equal(git('show', 'HEAD:posts/新文章.md'), 'New');
+  assert.deepEqual(await sync.snapshot(rule), []);
+  write('posts/existing.md', 'External edit\n');
+  await assert.rejects(sync.snapshot(rule), /未提交/);
+  git('commit', '-am', 'External edit');
+  git('push', 'source', 'site-release');
+  await assert.rejects(sync.snapshot(rule), /未对齐/);
+});
+
+test('sync rolls back copies if a commit hook rejects the single-file update', async (context) => {
+  const { base, git, settings } = await fixture(context);
+  const rule = { ...photos, source: 'album.md' };
+  const sync = await Publisher.open(base, { ...settings, mode: 'sync' });
+  fs.writeFileSync(path.join(base, rule.source), '# Photos\n');
+  assert.deepEqual(await sync.snapshot(rule), []);
+  fs.writeFileSync(path.join(base, rule.source), '# Edited\n');
+  const hooks = path.join(base, 'hooks');
+  fs.mkdirSync(hooks);
+  fs.writeFileSync(path.join(hooks, 'pre-commit'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  git('config', 'core.hooksPath', hooks);
+  const { head } = await sync.check();
+  const files = await sync.snapshot(rule);
+  await assert.rejects(sync.commit({ head, rule, files }, 'Sync'));
+  assert.equal(git('status', '--porcelain'), '');
+  assert.deepEqual(await sync.snapshot(rule), files);
+});
+
 test('publishes added and revised Markdown while preserving unrelated staged files', async (context) => {
   const { publisher, git, write, remote, command } = await fixture(context);
   write('posts/folder/新 [笔记].md', '# New\n');

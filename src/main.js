@@ -33,7 +33,8 @@ class PublishModal extends Modal {
     this.contentEl.empty();
     this.showTarget();
     for (const rule of this.rules) {
-      new Setting(this.contentEl).setName(rule.name).setDesc(rule.path).addButton((button) => button.setButtonText('查看变更').onClick(async () => {
+      const mapping = this.publisher.sync ? `${rule.source} → ${rule.path}` : rule.path;
+      new Setting(this.contentEl).setName(rule.name).setDesc(mapping).addButton((button) => button.setButtonText('查看变更').onClick(async () => {
         if (this.running) return;
         this.running = true;
         this.contentEl.empty();
@@ -55,6 +56,7 @@ class PublishModal extends Modal {
     this.contentEl.empty();
     this.showTarget();
     const { rule, files } = plan;
+    if (this.publisher.sync) this.contentEl.createEl('p', { text: `${rule.source} → ${rule.path}` });
     new Setting(this.contentEl).setName(`发布${rule.name}`).addButton((button) =>
       button.setButtonText('换一类').onClick(() => {
         if (!this.running) this.showCategories(plan.head);
@@ -74,7 +76,7 @@ class PublishModal extends Modal {
     const preview = this.contentEl.createEl('p');
     const status = this.contentEl.createEl('p', { attr: { role: 'status' } });
     new Setting(this.contentEl).addButton((button) => {
-      button.setButtonText('提交并推送').setCta().setDisabled(true).onClick(async () => {
+      button.setButtonText(this.publisher.sync ? '复制、提交并推送' : '提交并推送').setCta().setDisabled(true).onClick(async () => {
         if (this.running || !summary.trim()) return;
         this.running = true;
         button.setDisabled(true);
@@ -170,6 +172,13 @@ class PublisherSettingsTab extends PluginSettingTab {
     const { containerEl, draft } = this;
     containerEl.empty();
     new Setting(containerEl).setName('Git Blog Publisher').setHeading();
+    new Setting(containerEl).setName('发布模式').setDesc('同步发布会在确认后将笔记复制到博客仓库。').addDropdown((control) =>
+      control.addOption('direct', '直接发布').addOption('sync', '同步发布')
+        .setValue(draft.mode).onChange((value) => {
+          draft.mode = value;
+          this.render();
+        }),
+    );
     for (const [key, title, description] of [
       ['repository', '本地博客仓库', '绝对路径、相对当前笔记库的路径，或指向仓库内目录的链接。笔记库本身在 Git 仓库内时可填 .'],
       ['remote', 'Git 远端名', '使用 git remote -v 里已有的名称。'],
@@ -193,9 +202,11 @@ class PublisherSettingsTab extends PluginSettingTab {
           this.render();
         }),
       );
-      for (const [key, title] of [['name', '显示名称'], ['path', '仓库内路径'], ['scope', '提交范围']]) {
+      const fields = [['name', '显示名称'], ['path', '仓库内路径'], ['scope', '提交范围']];
+      if (draft.mode === 'sync') fields.splice(1, 0, ['source', '笔记库内来源路径']);
+      for (const [key, title] of fields) {
         new Setting(group).setName(title).addText((control) =>
-          control.setValue(rule[key]).onChange((value) => { rule[key] = value; }),
+          control.setValue(rule[key] ?? '').onChange((value) => { rule[key] = value; }),
         );
       }
       new Setting(group).setName('匹配方式').addDropdown((control) =>

@@ -1,6 +1,7 @@
 const path = require('node:path');
 
 const defaults = {
+  mode: 'direct',
   repository: '',
   remote: 'origin',
   branch: 'main',
@@ -49,7 +50,16 @@ function validateSettings(input) {
     throw new Error('请填写有效的 Git 远端名和发布分支。');
   }
   if (!input.rules.length) throw new Error('请至少添加一条发布规则。');
-  return { repository, remote, branch, rules: input.rules.map(validateRule) };
+  const mode = input.mode ?? 'direct';
+  if (!['direct', 'sync'].includes(mode)) throw new Error('请选择发布模式。');
+  const rules = input.rules.map((rule) => {
+    const normalized = validateRule(rule);
+    if (mode === 'sync' || rule.source?.trim()) {
+      normalized.source = validateRule({ ...rule, path: rule.source || '', name: `${rule.name}的笔记来源` }).path;
+    }
+    return normalized;
+  });
+  return { mode, repository, remote, branch, rules };
 }
 
 module.exports = { loadSettings, validateRule, validateSettings };

@@ -4,6 +4,7 @@ const { lstat, readFile, realpath } = require('node:fs/promises');
 const path = require('node:path');
 const { promisify } = require('node:util');
 const { validateRule } = require('./settings.js');
+const { baselineKey, reviewSync, copyReviewed, restoreCopies } = require('./sync.js');
 
 const exec = promisify(execFile);
 
@@ -61,6 +62,11 @@ class Publisher {
   static async open(vaultRoot, settings) {
     const root = await resolveRepository(vaultRoot, settings.repository);
     const publisher = new Publisher(root, settings);
+    publisher.sync = settings.mode === 'sync';
+    publisher.vaultRoot = await realpath(vaultRoot);
+    if (publisher.sync && root !== await realpath(path.resolve(vaultRoot, settings.repository))) {
+      throw new Error('同步发布请填写 Git 仓库根目录。');
+    }
     const branchRef = await git(root, 'check-ref-format', publisher.ref).then(() => true, () => false);
     if (!branchRef) throw new Error('发布分支名称无效。');
     publisher.endpoint = await publisher.readEndpoint();
@@ -123,6 +129,7 @@ class Publisher {
 
   /** List the current rule's added and modified Markdown files with content hashes. */
   async snapshot(rawRule) {
+    if (this.sync) return reviewSync(this, rawRule, git);
     const rule = validateRule(rawRule);
     const [tracked, untracked] = await Promise.all([
       git(this.root, 'diff', 'HEAD', '--name-status', '-z', '--no-renames', '--diff-filter=AM', '--', rule.path),
@@ -162,10 +169,25 @@ class Publisher {
       throw new Error('文件或提交状态已变化，请重新打开弹窗核对清单。');
     }
     const newFiles = current.filter((entry) => entry.untracked).map(({ file }) => file);
-    if (newFiles.length) await git(this.root, 'add', '--intent-to-add', '--', ...newFiles);
-    await git(this.root, 'commit', '--only', '-m', commitMessage(plan.rule, current, summary), '--', ...current.map(({ file }) => file));
+    const backups = [];
+    let marked = false;
+    try {
+      if (this.sync) await copyReviewed(this, current, backups);
+      if (newFiles.length) {
+        await git(this.root, 'add', '--intent-to-add', '--', ...newFiles);
+        marked = true;
+      }
+      await git(this.root, 'commit', '--only', '-m', commitMessage(plan.rule, current, summary), '--', ...current.map(({ file }) => file));
+    } catch (error) {
+      if (this.sync && (await git(this.root, 'rev-parse', 'HEAD')).trim() === plan.head) {
+        if (marked) await git(this.root, 'restore', '--staged', '--', ...newFiles);
+        await restoreCopies(backups);
+      }
+      throw error;
+    }
     const head = (await git(this.root, 'rev-parse', 'HEAD')).trim();
     await git(this.root, 'config', '--local', this.pendingKey, head);
+    if (this.sync) await git(this.root, 'config', '--local', baselineKey(this, plan.rule), head);
     return head;
   }
 
