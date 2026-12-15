@@ -49,6 +49,37 @@ function baselineKey(publisher, rule) {
   return `git-blog-publisher.${digest(key)}.baseline`;
 }
 
+/** 旧版基准只记录提交，不能据此推断仓库独有的文件也曾在笔记库中。 */
+async function managedPaths(publisher, rule, git) {
+  const key = baselineKey(publisher, rule).replace(/baseline$/, 'managed');
+  const raw = await git(publisher.root, 'config', '--local', '--get', key).catch((error) => {
+    if (error.code === 1) return '[]';
+    throw error;
+  });
+  const paths = new Set(JSON.parse(raw));
+  return {
+    paths,
+    async save() {
+      const value = JSON.stringify([...paths].sort());
+      if (value !== raw.trim()) await git(publisher.root, 'config', '--local', key, value);
+    },
+  };
+}
+
+/** 仅在提交成功后登记新增路径并移除已删除的路径。 */
+async function recordSync(publisher, rule, files, head, git) {
+  if (rule.directory) {
+    const managed = await managedPaths(publisher, rule, git);
+    for (const entry of files) {
+      if (!entry.file.startsWith(rule.path + '/')) continue;
+      if (entry.deleted) managed.paths.delete(entry.file);
+      else managed.paths.add(entry.file);
+    }
+    await managed.save();
+  }
+  await git(publisher.root, 'config', '--local', baselineKey(publisher, rule), head);
+}
+
 /** Review without copying. Existing divergent files require a known common revision. */
 async function reviewSync(publisher, rawRule, git) {
   const rule = validateRule(rawRule);
@@ -75,8 +106,11 @@ async function reviewSync(publisher, rawRule, git) {
   const dirty = await git(root, 'status', '--porcelain=v1', '--no-renames', '-z', '--untracked-files=all', '--', rule.path);
   const local = new Set(dirty.split('\0').filter(Boolean).map((entry) => entry.slice(3)));
   const files = [];
+  const managed = rule.directory ? await managedPaths(publisher, rawRule, git) : null;
+  const missing = new Set(managed?.paths);
   for (const note of await sources(vault, source, rule.directory)) {
     const file = rule.directory ? `${rule.path}/${note.slice(source.length + 1)}` : rule.path;
+    missing.delete(file);
     const target = await inspect(root, file);
     if (local.has(file) || (target && !target.isFile())) {
       throw new Error(`仓库有未提交的改动或路径冲突，请先核对 ${file}`);
@@ -84,6 +118,7 @@ async function reviewSync(publisher, rawRule, git) {
     const hash = digest(await readFile(path.join(vault, note)));
     const original = target ? digest(await readFile(path.join(root, file))) : null;
     if (hash === original) {
+      managed?.paths.add(file);
       external.delete(file);
       continue;
     }
@@ -99,7 +134,22 @@ async function reviewSync(publisher, rawRule, git) {
     }
     files.push({ file, note, hash, original, added: !target, untracked: !target });
   }
+  // 只处理 Git 跟踪且曾与当前来源对齐的文章，拒绝链接和未提交修改。
+  if (missing.size) {
+    const tracked = await git(root, 'ls-files', '-z', '--', rule.path);
+    for (const file of tracked.split('\0')) {
+      if (!missing.has(file) || !file.startsWith(rule.path + '/') || !/\.md$/i.test(file)) continue;
+      const note = source + file.slice(rule.path.length);
+      if (await inspect(vault, note)) throw new Error('请核对来源路径或文件名大小写 ' + note);
+      if (!baseline || local.has(file) || external.has(file) || !(await inspect(root, file))?.isFile()) {
+        throw new Error('仓库文件有变化，请先核对 ' + file);
+      }
+      const original = digest(await readFile(path.join(root, file)));
+      files.push({ file, note, original, deleted: true, hash: null });
+    }
+  }
   if (external.size) throw new Error(`仓库更新了 ${external.values().next().value}，请先核对笔记。`);
+  await managed?.save();
   if (!files.length && baseline !== head) await git(root, 'config', '--local', key, head);
   return files.sort((left, right) => left.file.localeCompare(right.file));
 }
@@ -107,12 +157,21 @@ async function reviewSync(publisher, rawRule, git) {
 /** Copy reviewed bytes only, retaining originals until Git accepts the commit. */
 async function copyReviewed(publisher, files, backups) {
   for (const entry of files) {
-    await inspect(publisher.vaultRoot, entry.note);
-    const bytes = await readFile(path.join(publisher.vaultRoot, entry.note));
+    const source = await inspect(publisher.vaultRoot, entry.note);
     const target = path.join(publisher.root, entry.file);
     const exists = await inspect(publisher.root, entry.file);
     const original = exists ? await readFile(target) : null;
-    if (digest(bytes) !== entry.hash || (original && digest(original)) !== entry.original) {
+    if ((original ? digest(original) : null) !== entry.original) {
+      throw new Error(`内容已变化，请重新核对 ${entry.file}`);
+    }
+    if (entry.deleted) {
+      if (source) throw new Error('笔记已恢复，请重新核对 ' + entry.note);
+      await unlink(target);
+      backups.push({ target, original, hash: null });
+      continue;
+    }
+    const bytes = await readFile(path.join(publisher.vaultRoot, entry.note));
+    if (digest(bytes) !== entry.hash) {
       throw new Error(`内容已变化，请重新核对 ${entry.file}`);
     }
     await mkdir(path.dirname(target), { recursive: true });
@@ -124,10 +183,17 @@ async function copyReviewed(publisher, files, backups) {
 /** Roll back our copies only while they still match the reviewed content. */
 async function restoreCopies(backups) {
   for (const { target, original, hash } of backups.reverse()) {
+    if (hash === null) {
+      // 提交失败后只恢复仍然缺失的文件，保留并发写入的内容。
+      await writeFile(target, original, { flag: 'wx' }).catch((error) => {
+        if (error.code !== 'EEXIST') throw error;
+      });
+      continue;
+    }
     if (digest(await readFile(target)) !== hash) continue;
     if (original) await writeFile(target, original);
     else await unlink(target);
   }
 }
 
-module.exports = { baselineKey, reviewSync, copyReviewed, restoreCopies };
+module.exports = { baselineKey, recordSync, reviewSync, copyReviewed, restoreCopies };

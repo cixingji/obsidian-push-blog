@@ -4,7 +4,7 @@ const { lstat, readFile, realpath } = require('node:fs/promises');
 const path = require('node:path');
 const { promisify } = require('node:util');
 const { validateRule } = require('./settings.js');
-const { baselineKey, reviewSync, copyReviewed, restoreCopies } = require('./sync.js');
+const { recordSync, reviewSync, copyReviewed, restoreCopies } = require('./sync.js');
 
 const exec = promisify(execFile);
 
@@ -127,18 +127,26 @@ class Publisher {
     throw new Error(`本地 ${this.branch} 与发布分支存在其他提交差异，请先在终端同步并处理。`);
   }
 
-  /** List the current rule's added and modified Markdown files with content hashes. */
+  /** 核对单条规则或合并多个目录规则，避免跨分类移动时只提交一端。 */
   async snapshot(rawRule) {
-    if (this.sync) return reviewSync(this, rawRule, git);
+    if (this.sync) {
+      if (!rawRule.rules) return reviewSync(this, rawRule, git);
+      const files = [];
+      for (const rule of rawRule.rules) files.push(...await reviewSync(this, rule, git));
+      if (new Set(files.map(({ file }) => file)).size !== files.length) {
+        throw new Error('发布规则存在重复目标，请检查目录设置。');
+      }
+      return files;
+    }
     const rule = validateRule(rawRule);
     const [tracked, untracked] = await Promise.all([
-      git(this.root, 'diff', 'HEAD', '--name-status', '-z', '--no-renames', '--diff-filter=AM', '--', rule.path),
+      git(this.root, 'diff', 'HEAD', '--name-status', '-z', '--no-renames', '--diff-filter=AMD', '--', rule.path),
       git(this.root, 'ls-files', '--others', '--exclude-standard', '-z', '--', rule.path),
     ]);
     const changes = new Map();
     const fields = tracked.split('\0');
     for (let index = 0; index + 1 < fields.length && fields[index]; index += 2) {
-      changes.set(fields[index + 1], { added: fields[index] === 'A', untracked: false });
+      changes.set(fields[index + 1], { added: fields[index] === 'A', deleted: fields[index] === 'D', untracked: false });
     }
     for (const file of untracked.split('\0').filter(Boolean)) {
       changes.set(file, { added: true, untracked: true });
@@ -152,6 +160,10 @@ class Publisher {
         if (error.code === 'ENOENT') return null;
         throw error;
       });
+      if (change.deleted && !stat) {
+        files.push({ file, ...change, hash: null });
+        continue;
+      }
       // A directory link may locate the repository, but cannot pull external files into a rule.
       if (!stat?.isFile() || path.relative(fullPath, await realpath(fullPath)) !== '') continue;
       const hash = createHash('sha256').update(await readFile(fullPath)).digest('hex');
@@ -187,7 +199,9 @@ class Publisher {
     }
     const head = (await git(this.root, 'rev-parse', 'HEAD')).trim();
     await git(this.root, 'config', '--local', this.pendingKey, head);
-    if (this.sync) await git(this.root, 'config', '--local', baselineKey(this, plan.rule), head);
+    if (this.sync) {
+      for (const rule of plan.rule.rules ?? [plan.rule]) await recordSync(this, rule, current, head, git);
+    }
     return head;
   }
 

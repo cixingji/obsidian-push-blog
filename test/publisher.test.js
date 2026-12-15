@@ -161,3 +161,85 @@ test('resolves a linked content directory and rejects non-Markdown and traversal
   assert.equal(loadSettings(null).rules.length, 3);
   assert.throws(() => validateSettings(draft), /仓库位置/);
 });
+
+/** 在独立笔记目录建立已对齐的文章基准。 */
+async function syncedFixture(context) {
+  const data = await fixture(context);
+  const rule = { ...posts, source: '博客内容/posts' };
+  const sync = await Publisher.open(data.base, { ...data.settings, mode: 'sync' });
+  const source = path.join(data.base, rule.source);
+  fs.mkdirSync(source, { recursive: true });
+  const original = path.join(source, 'existing.md');
+  fs.writeFileSync(original, '# Existing\n');
+  assert.deepEqual(await sync.snapshot(rule), []);
+  return { ...data, sync, source, original, rule };
+}
+
+test('sync renames, moves across directories and categories, then removes the last article', async (context) => {
+  const { sync, source, original, base, rule, remote, command, git } = await syncedFixture(context);
+  const notes = { ...rule, path: 'notes', source: '博客内容/notes' };
+  const combined = { rules: [rule, notes], scope: 'blog' };
+  fs.mkdirSync(path.join(base, notes.source));
+  let previous = original;
+  for (const [target, expected, selection] of [
+    [path.join(source, '改名.md'), 'posts/改名.md', rule],
+    [path.join(source, '子目录/改名.md'), 'posts/子目录/改名.md', rule],
+    [path.join(base, notes.source, '随笔.md'), 'notes/随笔.md', combined],
+    [null, '', notes],
+  ]) {
+    if (target) {
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.renameSync(previous, target);
+    } else fs.unlinkSync(previous);
+    const { head } = await sync.check();
+    const files = await sync.snapshot(selection);
+    assert.equal(files.filter((entry) => entry.deleted).length, 1);
+    assert.equal(files.length, target ? 2 : 1);
+    assert.equal(git('status', '--porcelain'), '');
+    await sync.push(await sync.commit({ head, rule: selection, files }, '同步文章'));
+    assert.equal(command(remote, '-c', 'core.quotepath=false', 'ls-tree', '-r', '--name-only', 'site-release', '--', 'posts', 'notes'), expected);
+    assert.deepEqual(await sync.snapshot(selection), []);
+    previous = target;
+  }
+});
+
+test('sync ignores repository-only files and rejects restored notes or dirty deletion targets', async (context) => {
+  const { sync, original, rule, write, git } = await syncedFixture(context);
+  const other = { ...rule, source: '博客内容/other' };
+  fs.mkdirSync(path.resolve(original, '../../other'));
+  assert.deepEqual(await sync.snapshot(other), []);
+  const { head } = await sync.check();
+  fs.unlinkSync(original);
+  const files = await sync.snapshot(rule);
+  fs.writeFileSync(original, '# Existing\n');
+  await assert.rejects(sync.commit({ head, rule, files }, '删除'), /状态已变化/);
+  fs.unlinkSync(original);
+  write('posts/existing.md', 'External edit\n');
+  await assert.rejects(sync.snapshot(rule), /仓库文件有变化/);
+  git('commit', '-am', 'external');
+  await assert.rejects(sync.snapshot(rule), /仓库文件有变化/);
+});
+
+test('failed rename commit restores deleted target and cleans up new path', async (context) => {
+  const { sync, original, rule, source, base, git } = await syncedFixture(context);
+  fs.renameSync(original, path.join(source, 'new.md'));
+  const hooks = path.join(base, 'hooks');
+  fs.mkdirSync(hooks);
+  fs.writeFileSync(path.join(hooks, 'pre-commit'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  git('config', 'core.hooksPath', hooks);
+  const { head } = await sync.check();
+  const files = await sync.snapshot(rule);
+  await assert.rejects(sync.commit({ head, rule, files }, '重命名'));
+  assert.equal(git('status', '--porcelain'), '');
+  assert.deepEqual(await sync.snapshot(rule), files);
+});
+
+test('direct mode commits removed paths alongside new paths', async (context) => {
+  const { publisher, repo, git } = await fixture(context);
+  fs.renameSync(path.join(repo, 'posts/existing.md'), path.join(repo, 'posts/new.md'));
+  const { head } = await publisher.check();
+  const files = await publisher.snapshot(posts);
+  assert.equal(files.length, 2);
+  await publisher.commit({ head, rule: posts, files }, '重命名');
+  assert.equal(git('ls-files', 'posts'), 'posts/new.md');
+});

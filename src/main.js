@@ -1,3 +1,4 @@
+const path = require('node:path');
 const { FileSystemAdapter, Modal, Notice, Plugin, PluginSettingTab, Setting } = require('obsidian');
 const { Publisher, commitMessage } = require('./publisher.js');
 const { loadSettings, validateSettings } = require('./settings.js');
@@ -32,8 +33,13 @@ class PublishModal extends Modal {
   showCategories(head) {
     this.contentEl.empty();
     this.showTarget();
-    for (const rule of this.rules) {
-      const mapping = this.publisher.sync ? `${rule.source} → ${rule.path}` : rule.path;
+    const directories = this.rules.filter((rule) => rule.directory);
+    const choices = [...this.rules];
+    if (this.publisher.sync && directories.length > 1) {
+      choices.push({ name: '合并发布', scope: 'blog', rules: directories });
+    }
+    for (const rule of choices) {
+      const mapping = this.mapping(rule);
       new Setting(this.contentEl).setName(rule.name).setDesc(mapping).addButton((button) => button.setButtonText('查看变更').onClick(async () => {
         if (this.running) return;
         this.running = true;
@@ -51,12 +57,18 @@ class PublishModal extends Modal {
     }
   }
 
+  /** 合并发布时列出全部来源和目标。 */
+  mapping(rule) {
+    if (!this.publisher.sync) return rule.path;
+    return (rule.rules ?? [rule]).map((item) => item.source + ' → ' + item.path).join('、');
+  }
+
   /** 显示所选分类的变更清单及提交说明。 */
   showReview(plan) {
     this.contentEl.empty();
     this.showTarget();
     const { rule, files } = plan;
-    if (this.publisher.sync) this.contentEl.createEl('p', { text: `${rule.source} → ${rule.path}` });
+    if (this.publisher.sync) this.contentEl.createEl('p', { text: this.mapping(rule) });
     new Setting(this.contentEl).setName(`发布${rule.name}`).addButton((button) =>
       button.setButtonText('换一类').onClick(() => {
         if (!this.running) this.showCategories(plan.head);
@@ -68,15 +80,32 @@ class PublishModal extends Modal {
     }
     this.contentEl.createEl('p', { text: `本次将提交 ${files.length} 个文件。` });
     const list = this.contentEl.createEl('ul', { cls: 'git-blog-publisher-files' });
-    for (const { file, added } of files) {
-      list.createEl('li', { text: `${added ? '新增' : '修改'} · ${file}` });
+    const deletions = files.filter((entry) => entry.deleted);
+    const additions = files.filter((entry) => entry.added);
+    const paired = new Set();
+    for (const entry of deletions) {
+      const matches = additions.filter((item) => item.hash === entry.original);
+      if (matches.length === 1 && deletions.filter((item) => item.original === entry.original).length === 1) {
+        const next = matches[0];
+        const kind = path.dirname(entry.file) === path.dirname(next.file) ? '重命名' : '移动';
+        list.createEl('li', { text: kind + ' · ' + entry.file + ' → ' + next.file });
+        paired.add(next);
+      } else {
+        list.createEl('li', { text: '删除 · ' + entry.file });
+      }
+    }
+    for (const entry of files) {
+      if (!entry.deleted && !paired.has(entry)) list.createEl('li', { text: (entry.added ? '新增' : '修改') + ' · ' + entry.file });
+    }
+    if (deletions.length) {
+      this.contentEl.createEl('p', { text: '将从仓库移除 ' + deletions.length + ' 个旧路径。请确认笔记已同步完整，并核对清单。' });
     }
     let summary = '';
     const input = new Setting(this.contentEl).setName('提交说明');
     const preview = this.contentEl.createEl('p');
     const status = this.contentEl.createEl('p', { attr: { role: 'status' } });
     new Setting(this.contentEl).addButton((button) => {
-      button.setButtonText(this.publisher.sync ? '复制、提交并推送' : '提交并推送').setCta().setDisabled(true).onClick(async () => {
+      button.setButtonText(this.publisher.sync ? '同步、提交并推送' : '提交并推送').setCta().setDisabled(true).onClick(async () => {
         if (this.running || !summary.trim()) return;
         this.running = true;
         button.setDisabled(true);
@@ -172,7 +201,7 @@ class PublisherSettingsTab extends PluginSettingTab {
     const { containerEl, draft } = this;
     containerEl.empty();
     new Setting(containerEl).setName('Git Blog Publisher').setHeading();
-    new Setting(containerEl).setName('发布模式').setDesc('同步发布会在确认后将笔记复制到博客仓库。').addDropdown((control) =>
+    new Setting(containerEl).setName('发布模式').setDesc('确认发布后同步新增、修改、删除和路径变更。').addDropdown((control) =>
       control.addOption('direct', '直接发布').addOption('sync', '同步发布')
         .setValue(draft.mode).onChange((value) => {
           draft.mode = value;

@@ -7,7 +7,7 @@ Review, commit, and push selected Markdown changes from desktop Obsidian. Config
 ## 安装
 
 1. 安装桌面版 Obsidian 和 Git，确认桌面端能在 `PATH` 中找到 `git`。在终端用自己的 Git 凭据确认可以读取和推送博客分支。插件沿用 Git 的提交身份和登录状态。
-2. 下载 [Git Blog Publisher 1.1.0 安装包](https://github.com/cixingji/obsidian-push-blog/raw/refs/tags/1.1.0/install/git-blog-publisher-1.1.0.zip)。解压后将 `git-blog-publisher` 文件夹放入笔记库的 `.obsidian/plugins/`。目录内应直接有 `manifest.json`、`main.js`、`styles.css`。
+2. 下载 [Git Blog Publisher 1.1.1 安装包](install/git-blog-publisher-1.1.1.zip)。解压后将 `git-blog-publisher` 文件夹放入笔记库的 `.obsidian/plugins/`。目录内应直接有 `manifest.json`、`main.js`、`styles.css`。
 3. 在 Obsidian 的第三方插件中启用 **Git Blog Publisher**。打开它的设置页，填写下方信息并点「保存配置」。
 
 ## 配置
@@ -27,13 +27,20 @@ Review, commit, and push selected Markdown changes from desktop Obsidian. Config
 | 随笔 | `content/kotoba` | 目录 | `notes` |
 | 照片 | `content/pages/photos.md` | 单文件 | `photos` |
 
+## 删除、重命名和移动文章（1.1.1）
+
+- 首次安装或升级后，先在两边文章一致时查看变更。同步发布会在本机记录已对齐或经插件提交的文章。仓库独有且从未登记的文件不会因笔记缺失被删除。
+- 在同一目录规则下删除、改名或移动文章后，选择该分类查看变更。跨分类移动请选择「合并发布」，同时核对所有目录规则。移出发布范围只会删除旧路径。
+- 内容相同且能唯一匹配的路径变更会在同步预览中合并显示。其余情况分别列出删除和新增。确认前请检查旧路径并确保多端同步已完成。
+- 请保留来源根目录。同步发布的单文件规则仍要求来源文件存在。Windows 上仅改变大小写时，请先改成不同的临时名称并发布，再改成最终名称发布。
+
 ## 多端写作与同步发布
 
 直接发布沿用仓库内的文件或原来的目录联接。1.1.0 增加同步发布，适合在手机、副电脑上写作，在一台装有 Git 的电脑上发布。
 
 1. 在主笔记库创建真实的 `博客内容` 文件夹，从当前仓库复制一份内容。使用坚果云等工具同步这个文件夹，检查每台设备的排除规则。原来使用目录联接的用户应先备份，移走联接本身，避免改动其目标目录。
 2. 发布电脑选择「同步发布」，本地仓库填 Git 根目录。上表三条规则的笔记库内来源路径依次填 `博客内容/posts`、`博客内容/kotoba` 和 `博客内容/pages/photos.md`。保存后在两边内容一致时分别查看一次变更，建立版本基准。只启用一个发布插件。
-3. 先同步笔记，核对来源、目标和清单，确认后插件才会复制有变化的 Markdown 并提交。删除文件请单独在 Git 处理。草稿应放在规则目录之外。
+3. 先同步笔记，核对来源、目标和清单，确认后插件才会同步并提交。草稿应放在规则目录之外。
 4. 插件将基准保存在本机 Git 配置。仓库里有独立修改或来源与已提交的新版本冲突时，先备份笔记、合并两边内容。在来源和仓库对齐后查看一次变更，再继续编辑。推送失败可以重试原提交。
 
 若同步笔记库配置，各台发布电脑应单独配置仓库路径，可以在同步工具中排除 `.obsidian/plugins/git-blog-publisher/data.json`。
@@ -41,8 +48,8 @@ Review, commit, and push selected Markdown changes from desktop Obsidian. Config
 ## 发布
 
 1. 写好并保存要发布的 Markdown。在左侧点「发布博客」，或者从命令面板运行同名命令。
-2. 选一条规则，核对实际远端、分支以及本次新增和修改的文件。输入提交说明，再点「提交并推送」。
-3. 有新增文件时提交形如 `write(articles): 发布新文章`，只修改已有文件时形如 `edit(photos): 添加十二月照片`。规则之外的已暂存文件仍留在暂存区。删除或重命名请在终端核对并提交。
+2. 选一条规则，核对实际远端、分支以及本次新增、修改和删除的路径。输入提交说明，再点「提交并推送」。
+3. 有新增文件时提交形如 `write(articles): 发布新文章`，只修改已有文件时形如 `edit(photos): 添加十二月照片`。规则之外的已暂存文件仍留在暂存区。
 4. 推送失败时可重试原提交。如果 GitHub、GitLab 等远端收到提交后会触发托管构建，请去托管平台查看部署状态。
 
 若插件提示分支有其他提交差异，请在终端先运行 `git status` 并按实际情况同步分支。HTTPS 凭据或 SSH 密钥首次需要授权时，先在终端走完交互登录。配置按笔记库保存。更换电脑时，检查本机路径和 Git 登录再发布。
